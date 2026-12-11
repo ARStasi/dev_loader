@@ -977,6 +977,7 @@ fn parse_host_and_port(endpoint: &str) -> Option<(String, u16)> {
     Some((normalized_host, port))
 }
 
+#[allow(dead_code)]
 fn parse_lsof_output(output: &str) -> Vec<RawListener> {
     let mut listeners = Vec::new();
     let mut cur_pid: Option<u32> = None;
@@ -1103,6 +1104,7 @@ fn parse_windows_tasklist(output: &str) -> HashMap<u32, String> {
     map
 }
 
+#[allow(dead_code)]
 fn parse_ps_tree(output: &str) -> HashMap<u32, ProcTreeEntry> {
     let mut map = HashMap::new();
     for line in output.lines() {
