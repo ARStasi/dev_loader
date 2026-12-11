@@ -1,0 +1,27 @@
+name = "DevHelper"
+description = "Cross-platform local app launcher & runner (Tauri v2 + React)"
+tags = ["tauri", "rust", "node"]
+include_detected = false
+
+[[actions]]
+id = "dev"
+name = "Run Desktop App (Dev)"
+description = "Starts Vite dev server + native Tauri v2 desktop window"
+kind = "dev"
+primary = true
+command = "npm run tauri dev"
+
+[[actions]]
+id = "build"
+name = "Build Production App"
+description = "Creates native macOS .app/.dmg or Windows .msi/.exe installer"
+kind = "build"
+command = "npm run tauri build"
+
+[[actions]]
+id = "test-rust"
+name = "Run Rust Tests"
+description = "Runs cargo test for discovery and config modules"
+kind = "test"
+cwd = "src-tauri"
+command = "cargo test"
