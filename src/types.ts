@@ -21,6 +21,7 @@ export interface ProjectAction {
   cwd?: string | null;
   env: Record<string, string>;
   url?: string | null;
+  ports: number[];
   kind: ActionKind;
   primary: boolean;
   source: ActionSource;
@@ -50,6 +51,12 @@ export interface LogLine {
   text: string;
 }
 
+export interface DetectedPortConflict {
+  port?: number | null;
+  message: string;
+  detectedAt: number;
+}
+
 export interface ProcessStateSnapshot {
   key: string;
   projectPath: string;
@@ -63,12 +70,74 @@ export interface ProcessStateSnapshot {
   startedAt: number;
   endedAt?: number | null;
   detectedUrls: string[];
+  portConflict?: DetectedPortConflict | null;
 }
 
 export interface ProcessLogEvent {
   key: string;
   line: LogLine;
   detectedUrl?: string | null;
+  portConflict?: DetectedPortConflict | null;
+}
+
+export interface ListeningPort {
+  port: number;
+  address: string;
+  pid: number;
+  processName: string;
+  commandLine?: string | null;
+  managedProcessKey?: string | null;
+  managedProjectPath?: string | null;
+  managedProjectName?: string | null;
+  managedActionName?: string | null;
+}
+
+export interface PortOwnerRef {
+  projectPath: string;
+  projectName: string;
+  actionId: string;
+  actionName: string;
+  processKey: string;
+}
+
+export type PortConflictKind =
+  | "occupied_by_app"
+  | "occupied_by_external"
+  | "runtime_bind_error"
+  | "shared_config";
+
+export type ConflictSeverity = "error" | "warning" | "info";
+
+export interface PortConflict {
+  id: string;
+  port?: number | null;
+  kind: PortConflictKind;
+  severity: ConflictSeverity;
+  projectPath: string;
+  projectName: string;
+  actionId: string;
+  actionName: string;
+  processKey: string;
+  summary: string;
+  blockerPid?: number | null;
+  blockerName?: string | null;
+  blockerCommand?: string | null;
+  blockerProcessKey?: string | null;
+  blockerProjectPath?: string | null;
+  blockerProjectName?: string | null;
+  blockerActionName?: string | null;
+  sharedWith: PortOwnerRef[];
+  errorLine?: string | null;
+}
+
+export interface PortStatusReport {
+  listeningPorts: ListeningPort[];
+  conflicts: PortConflict[];
+  scannedAt: number;
+}
+
+export function isActivePortConflict(conflict: PortConflict): boolean {
+  return conflict.kind !== "shared_config";
 }
 
 export interface SkillInstallResult {

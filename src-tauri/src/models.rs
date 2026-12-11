@@ -76,6 +76,8 @@ pub struct ProjectAction {
     pub env: HashMap<String, String>,
     pub url: Option<String>,
     #[serde(default)]
+    pub ports: Vec<u16>,
+    #[serde(default)]
     pub kind: ActionKind,
     #[serde(default)]
     pub primary: bool,
@@ -117,6 +119,14 @@ pub struct LogLine {
     pub text: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DetectedPortConflict {
+    pub port: Option<u16>,
+    pub message: String,
+    pub detected_at: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProcessStateSnapshot {
@@ -132,6 +142,7 @@ pub struct ProcessStateSnapshot {
     pub started_at: u64,
     pub ended_at: Option<u64>,
     pub detected_urls: Vec<String>,
+    pub port_conflict: Option<DetectedPortConflict>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -140,6 +151,80 @@ pub struct ProcessLogEvent {
     pub key: String,
     pub line: LogLine,
     pub detected_url: Option<String>,
+    pub port_conflict: Option<DetectedPortConflict>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListeningPort {
+    pub port: u16,
+    pub address: String,
+    pub pid: u32,
+    pub process_name: String,
+    pub command_line: Option<String>,
+    pub managed_process_key: Option<String>,
+    pub managed_project_path: Option<String>,
+    pub managed_project_name: Option<String>,
+    pub managed_action_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PortOwnerRef {
+    pub project_path: String,
+    pub project_name: String,
+    pub action_id: String,
+    pub action_name: String,
+    pub process_key: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PortConflictKind {
+    OccupiedByApp,
+    OccupiedByExternal,
+    RuntimeBindError,
+    SharedConfig,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ConflictSeverity {
+    Error,
+    Warning,
+    Info,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PortConflict {
+    pub id: String,
+    pub port: Option<u16>,
+    pub kind: PortConflictKind,
+    pub severity: ConflictSeverity,
+    pub project_path: String,
+    pub project_name: String,
+    pub action_id: String,
+    pub action_name: String,
+    pub process_key: String,
+    pub summary: String,
+    pub blocker_pid: Option<u32>,
+    pub blocker_name: Option<String>,
+    pub blocker_command: Option<String>,
+    pub blocker_process_key: Option<String>,
+    pub blocker_project_path: Option<String>,
+    pub blocker_project_name: Option<String>,
+    pub blocker_action_name: Option<String>,
+    pub shared_with: Vec<PortOwnerRef>,
+    pub error_line: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PortStatusReport {
+    pub listening_ports: Vec<ListeningPort>,
+    pub conflicts: Vec<PortConflict>,
+    pub scanned_at: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

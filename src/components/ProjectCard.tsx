@@ -9,7 +9,10 @@ import {
 } from "lucide-react";
 import {
   getStackStyle,
+  isActivePortConflict,
   makeProcessKey,
+  type ListeningPort,
+  type PortConflict,
   type ProcessStateSnapshot,
   type ProjectInfo,
 } from "../types";
@@ -19,6 +22,8 @@ interface ProjectCardProps {
   selected: boolean;
   isFavorite: boolean;
   processesByKey: Record<string, ProcessStateSnapshot>;
+  conflicts: PortConflict[];
+  listeningPorts: ListeningPort[];
   onSelect: () => void;
   onToggleFavorite: () => void;
   onStartPrimary: () => void;
@@ -31,6 +36,8 @@ export function ProjectCard({
   selected,
   isFavorite,
   processesByKey,
+  conflicts,
+  listeningPorts,
   onSelect,
   onToggleFavorite,
   onStartPrimary,
@@ -51,12 +58,26 @@ export function ProjectCard({
   const isPrimaryRunning = primaryProc?.status === "running";
   const isAnyRunning = runningProcesses.length > 0;
 
+  const activeConflicts = conflicts.filter(isActivePortConflict);
+  const topConflict = activeConflicts[0];
+  const hasErrorConflict = activeConflicts.some((c) => c.severity === "error");
+
+  const projectListeningPorts = listeningPorts.filter(
+    (lp) => lp.managedProjectPath === project.path,
+  );
+
   const activeUrl =
     runningProcesses.flatMap((p) => p.detectedUrls)[0] ??
+    (projectListeningPorts[0]
+      ? `http://localhost:${projectListeningPorts[0].port}`
+      : null) ??
     (isPrimaryRunning ? primaryAction?.url : null);
 
   const displayBadges =
     project.tags.length > 0 ? project.tags : project.stacks;
+
+  const displayPort =
+    projectListeningPorts[0]?.port ?? primaryAction?.ports?.[0] ?? null;
 
   return (
     <div
@@ -64,9 +85,13 @@ export function ProjectCard({
       className={`group rounded-xl border p-3.5 transition cursor-pointer ${
         selected
           ? "bg-[#151a26] border-indigo-400/45 shadow-lg shadow-indigo-950/30"
-          : isAnyRunning
-            ? "bg-[#111621] border-emerald-500/25 hover:border-emerald-400/45"
-            : "bg-[#11141d] border-white/[0.06] hover:border-white/[0.14] hover:bg-[#141824]"
+          : hasErrorConflict
+            ? "bg-[#191118] border-rose-500/35 hover:border-rose-400/55"
+            : topConflict
+              ? "bg-[#171514] border-amber-500/30 hover:border-amber-400/50"
+              : isAnyRunning
+                ? "bg-[#111621] border-emerald-500/25 hover:border-emerald-400/45"
+                : "bg-[#11141d] border-white/[0.06] hover:border-white/[0.14] hover:bg-[#141824]"
       }`}
     >
       {/* Top Row: Name + Badges + Controls */}
@@ -100,12 +125,35 @@ export function ProjectCard({
                 config error
               </span>
             )}
+            {topConflict && (
+              <span
+                title={topConflict.summary}
+                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium border shrink-0 ${
+                  hasErrorConflict
+                    ? "bg-rose-500/15 text-rose-200 border-rose-500/35"
+                    : "bg-amber-500/15 text-amber-200 border-amber-500/35"
+                }`}
+              >
+                <AlertTriangle className="w-2.5 h-2.5" />
+                {topConflict.port
+                  ? `:${topConflict.port} ${
+                      hasErrorConflict ? "conflict" : "in use"
+                    }`
+                  : "port conflict"}
+              </span>
+            )}
           </div>
 
-          {project.description && (
-            <p className="text-xs text-slate-400 truncate mt-0.5">
-              {project.description}
+          {topConflict ? (
+            <p className="text-[11px] text-amber-200/85 truncate mt-0.5">
+              {topConflict.summary}
             </p>
+          ) : (
+            project.description && (
+              <p className="text-xs text-slate-400 truncate mt-0.5">
+                {project.description}
+              </p>
+            )
           )}
         </div>
 
@@ -176,6 +224,17 @@ export function ProjectCard({
               </span>
             );
           })}
+          {displayPort && !topConflict && (
+            <span
+              className={`px-1.5 py-0.5 rounded text-[10px] font-mono-code border ${
+                projectListeningPorts.length > 0
+                  ? "bg-emerald-500/12 text-emerald-300 border-emerald-500/25"
+                  : "bg-white/[0.04] text-slate-400 border-white/[0.06]"
+              }`}
+            >
+              :{displayPort}
+            </span>
+          )}
           {project.gitBranch && (
             <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] text-slate-400 bg-white/[0.04] border border-white/[0.06] font-mono-code">
               <GitBranch className="w-2.5 h-2.5 text-slate-500" />

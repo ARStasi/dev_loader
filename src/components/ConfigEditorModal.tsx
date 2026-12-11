@@ -116,7 +116,8 @@ export function ConfigEditorModal({
             <code className="text-slate-300">macos</code>,{" "}
             <code className="text-slate-300">windows</code>,{" "}
             <code className="text-slate-300">cwd</code>,{" "}
-            <code className="text-slate-300">url</code>, and{" "}
+            <code className="text-slate-300">url</code>,{" "}
+            <code className="text-slate-300">ports</code>, and{" "}
             <code className="text-slate-300">[actions.env]</code>.
           </span>
           <div className="flex items-center gap-2">

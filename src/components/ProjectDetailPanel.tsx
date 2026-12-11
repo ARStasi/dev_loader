@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
+  ArrowUpRight,
   Check,
   Copy,
   ExternalLink,
   FileCode2,
   FolderOpen,
+  Network,
   Play,
   RotateCw,
   Search,
@@ -18,8 +20,11 @@ import {
 import { parseAnsi, stripAnsi } from "../lib/ansi";
 import {
   getStackStyle,
+  isActivePortConflict,
   makeProcessKey,
+  type ListeningPort,
   type LogLine,
+  type PortConflict,
   type ProcessStateSnapshot,
   type ProjectAction,
   type ProjectInfo,
@@ -31,11 +36,20 @@ interface ProjectDetailPanelProps {
   isFavorite: boolean;
   processesByKey: Record<string, ProcessStateSnapshot>;
   logsByKey: Record<string, LogLine[]>;
+  projectConflicts: PortConflict[];
+  listeningPorts: ListeningPort[];
   activeLogKey: string | null;
   onSelectLogKey: (key: string) => void;
   onToggleFavorite: () => void;
   onStartAction: (action: ProjectAction) => void;
   onStopAction: (processKey: string) => void;
+  onStopBlocker: (conflict: PortConflict) => Promise<void>;
+  onStopBlockerAndRun: (
+    conflict: PortConflict,
+    action: ProjectAction,
+  ) => Promise<void>;
+  onJumpToProject: (projectPath: string) => void;
+  onOpenPortsModal: () => void;
   onClearLogs: (processKey: string) => void;
   onOpenFolder: () => void;
   onOpenTerminal: () => void;
@@ -57,11 +71,17 @@ export function ProjectDetailPanel({
   isFavorite,
   processesByKey,
   logsByKey,
+  projectConflicts,
+  listeningPorts,
   activeLogKey,
   onSelectLogKey,
   onToggleFavorite,
   onStartAction,
   onStopAction,
+  onStopBlocker,
+  onStopBlockerAndRun,
+  onJumpToProject,
+  onOpenPortsModal,
   onClearLogs,
   onOpenFolder,
   onOpenTerminal,
@@ -72,7 +92,24 @@ export function ProjectDetailPanel({
   const [logSearch, setLogSearch] = useState("");
   const [autoScroll, setAutoScroll] = useState(true);
   const [copiedLogs, setCopiedLogs] = useState(false);
+  const [busyConflictId, setBusyConflictId] = useState<string | null>(null);
   const logContainerRef = useRef<HTMLDivElement | null>(null);
+
+  const handleResolveConflict = async (
+    conflict: PortConflict,
+    actionToRun?: ProjectAction,
+  ) => {
+    setBusyConflictId(conflict.id);
+    try {
+      if (actionToRun) {
+        await onStopBlockerAndRun(conflict, actionToRun);
+      } else {
+        await onStopBlocker(conflict);
+      }
+    } finally {
+      setBusyConflictId(null);
+    }
+  };
 
   // Actions for this project that have process state or logs
   const projectActionKeys = useMemo(
@@ -93,6 +130,18 @@ export function ProjectDetailPanel({
     );
     return withLogs ?? projectActionKeys[0] ?? null;
   }, [activeLogKey, projectActionKeys, processesByKey, logsByKey]);
+
+  const activeProcessRuntimeConflict = useMemo(
+    () =>
+      projectConflicts.find(
+        (c) =>
+          c.kind === "runtime_bind_error" &&
+          (!effectiveLogKey || c.processKey === effectiveLogKey),
+      ) ??
+      projectConflicts.find((c) => c.kind === "runtime_bind_error") ??
+      null,
+    [projectConflicts, effectiveLogKey],
+  );
 
   const activeProcess = effectiveLogKey
     ? processesByKey[effectiveLogKey]
@@ -243,12 +292,41 @@ export function ProjectDetailPanel({
               const key = makeProcessKey(project.path, action.id);
               const proc = processesByKey[key];
               const isRunning = proc?.status === "running";
+              const actionListeners = listeningPorts.filter(
+                (lp) => lp.managedProcessKey === key,
+              );
+              const actionConflicts = projectConflicts.filter(
+                (c) => c.processKey === key,
+              );
+              const activeActionConflicts =
+                actionConflicts.filter(isActivePortConflict);
+              const sharedActionConflicts = actionConflicts.filter(
+                (c) => c.kind === "shared_config",
+              );
+
+              const liveUrls = actionListeners.map(
+                (lp) => `http://localhost:${lp.port}`,
+              );
               const urls = Array.from(
                 new Set([
                   ...(proc?.detectedUrls ?? []),
+                  ...liveUrls,
                   ...(action.url ? [action.url] : []),
                 ]),
               );
+              const allPorts = Array.from(
+                new Set([
+                  ...actionListeners.map((lp) => lp.port),
+                  ...(action.ports ?? []),
+                ]),
+              ).sort((a, b) => a - b);
+              const conflictedPortSet = new Set(
+                activeActionConflicts
+                  .map((c) => c.port)
+                  .filter((p): p is number => typeof p === "number"),
+              );
+              const livePortSet = new Set(actionListeners.map((lp) => lp.port));
+
               const isSelectedLog = effectiveLogKey === key;
 
               return (
@@ -256,9 +334,13 @@ export function ProjectDetailPanel({
                   key={action.id}
                   onClick={() => onSelectLogKey(key)}
                   className={`rounded-xl border p-3 transition cursor-pointer ${
-                    isSelectedLog
-                      ? "bg-[#151b28] border-indigo-400/35"
-                      : "bg-[#111520] border-white/[0.06] hover:border-white/[0.12]"
+                    activeActionConflicts.some((c) => c.severity === "error")
+                      ? "bg-[#1a1118] border-rose-500/40"
+                      : activeActionConflicts.length > 0
+                        ? "bg-[#181513] border-amber-500/35"
+                        : isSelectedLog
+                          ? "bg-[#151b28] border-indigo-400/35"
+                          : "bg-[#111520] border-white/[0.06] hover:border-white/[0.12]"
                   }`}
                 >
                   <div className="flex items-center justify-between gap-3">
@@ -282,6 +364,27 @@ export function ProjectDetailPanel({
                             primary
                           </span>
                         )}
+                        {allPorts.map((port) => {
+                          const isConflicted = conflictedPortSet.has(port);
+                          const isLive = livePortSet.has(port);
+                          return (
+                            <span
+                              key={port}
+                              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono-code border ${
+                                isConflicted
+                                  ? "bg-amber-500/15 text-amber-200 border-amber-500/35"
+                                  : isLive
+                                    ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+                                    : "bg-white/[0.04] text-slate-400 border-white/[0.07]"
+                              }`}
+                            >
+                              {isConflicted && (
+                                <AlertTriangle className="w-2.5 h-2.5 text-amber-300" />
+                              )}
+                              :{port}
+                            </span>
+                          );
+                        })}
                         <span className="text-[10px] text-slate-500">
                           {action.source === "config" ? "toml" : "auto"}
                         </span>
@@ -347,6 +450,97 @@ export function ProjectDetailPanel({
                       )}
                     </div>
                   </div>
+
+                  {/* Inline Port Conflict Callouts for this action */}
+                  {activeActionConflicts.length > 0 && (
+                    <div
+                      className="mt-2.5 space-y-1.5"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      {activeActionConflicts.map((conflict) => {
+                        const isErr = conflict.severity === "error";
+                        const canStop =
+                          !!conflict.blockerProcessKey ||
+                          (!!conflict.blockerPid && conflict.blockerPid > 1);
+                        const isBusy = busyConflictId === conflict.id;
+
+                        return (
+                          <div
+                            key={conflict.id}
+                            className={`px-2.5 py-2 rounded-lg border flex items-center justify-between gap-2 flex-wrap ${
+                              isErr
+                                ? "bg-rose-500/10 border-rose-500/30 text-rose-200"
+                                : "bg-amber-500/10 border-amber-500/30 text-amber-200"
+                            }`}
+                          >
+                            <div className="min-w-0 flex-1 flex items-start gap-2">
+                              <AlertTriangle
+                                className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
+                                  isErr ? "text-rose-400" : "text-amber-400"
+                                }`}
+                              />
+                              <div className="min-w-0">
+                                <div className="text-[11px] font-medium">
+                                  {conflict.summary}
+                                </div>
+                                {conflict.blockerCommand && (
+                                  <div
+                                    title={conflict.blockerCommand}
+                                    className="font-mono-code text-[10px] opacity-75 truncate mt-0.5"
+                                  >
+                                    {conflict.blockerCommand}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {conflict.blockerProjectPath && (
+                                <button
+                                  onClick={() =>
+                                    onJumpToProject(
+                                      conflict.blockerProjectPath!,
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-0.5 px-2 py-1 rounded text-[10px] font-medium bg-white/[0.08] hover:bg-white/[0.14] text-white transition cursor-pointer"
+                                >
+                                  View
+                                  <ArrowUpRight className="w-2.5 h-2.5" />
+                                </button>
+                              )}
+                              {canStop && (
+                                <button
+                                  onClick={() =>
+                                    handleResolveConflict(conflict)
+                                  }
+                                  disabled={isBusy}
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded text-[10px] font-medium bg-rose-500/20 hover:bg-rose-500/30 text-rose-100 border border-rose-400/30 transition cursor-pointer disabled:opacity-50"
+                                >
+                                  <Square className="w-2.5 h-2.5 fill-current" />
+                                  {isBusy
+                                    ? "Stopping…"
+                                    : conflict.blockerProcessKey
+                                      ? `Stop ${conflict.blockerProjectName ?? "App"}`
+                                      : `Kill PID ${conflict.blockerPid}`}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* Subtle shared configured port hint when not actively occupied */}
+                  {activeActionConflicts.length === 0 &&
+                    sharedActionConflicts.length > 0 && (
+                      <div className="mt-2 flex items-center gap-1.5 text-[10px] text-slate-400">
+                        <Network className="w-3 h-3 text-slate-500 shrink-0" />
+                        <span className="truncate">
+                          {sharedActionConflicts[0].summary}
+                        </span>
+                      </div>
+                    )}
                 </div>
               );
             })}
@@ -356,6 +550,60 @@ export function ProjectDetailPanel({
 
       {/* Live Log Console */}
       <div className="flex-1 min-h-0 flex flex-col bg-[#080a0f]">
+        {activeProcessRuntimeConflict && (
+          <div className="px-4 py-2.5 border-b border-rose-500/30 bg-rose-500/[0.09] flex items-center justify-between gap-3 flex-wrap">
+            <div className="min-w-0 flex-1 flex items-start gap-2.5">
+              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-rose-200">
+                  {activeProcessRuntimeConflict.summary}
+                </div>
+                {activeProcessRuntimeConflict.errorLine && (
+                  <div className="font-mono-code text-[11px] text-rose-200/80 truncate mt-0.5">
+                    {activeProcessRuntimeConflict.errorLine}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              {(activeProcessRuntimeConflict.blockerProcessKey ||
+                (activeProcessRuntimeConflict.blockerPid &&
+                  activeProcessRuntimeConflict.blockerPid > 1)) &&
+                (() => {
+                  const targetAction = project.actions.find(
+                    (a) => a.id === activeProcessRuntimeConflict.actionId,
+                  );
+                  if (!targetAction) return null;
+                  const isBusy =
+                    busyConflictId === activeProcessRuntimeConflict.id;
+                  return (
+                    <button
+                      onClick={() =>
+                        handleResolveConflict(
+                          activeProcessRuntimeConflict,
+                          targetAction,
+                        )
+                      }
+                      disabled={isBusy}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-amber-500 hover:bg-amber-400 text-slate-950 transition cursor-pointer disabled:opacity-50"
+                    >
+                      <RotateCw className="w-3 h-3" />
+                      {isBusy ? "Resolving…" : "Stop Blocker & Restart"}
+                    </button>
+                  );
+                })()}
+              <button
+                onClick={onOpenPortsModal}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] text-slate-200 bg-white/[0.07] hover:bg-white/[0.12] border border-white/10 transition cursor-pointer"
+              >
+                <Network className="w-3 h-3" />
+                Ports
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="px-4 py-2 border-b border-white/[0.06] flex items-center justify-between gap-2 bg-[#0d1018]">
           <div className="flex items-center gap-2 min-w-0">
             <Terminal className="w-3.5 h-3.5 text-slate-400 shrink-0" />

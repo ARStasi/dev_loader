@@ -1,6 +1,7 @@
 mod config;
 mod discovery;
 mod models;
+mod ports;
 mod runner;
 mod settings;
 mod skill;
@@ -9,8 +10,10 @@ mod tray;
 use crate::config::generate_starter_toml;
 use crate::discovery::{inspect_project, scan_workspaces};
 use crate::models::{
-    AppSettings, LogLine, ProcessStateSnapshot, ProjectInfo, SkillInstallResult, SuggestedWorkspace,
+    AppSettings, LogLine, PortStatusReport, ProcessStateSnapshot, ProjectInfo, SkillInstallResult,
+    SuggestedWorkspace,
 };
+use crate::ports::{analyze_port_status, terminate_external_pid};
 use crate::runner::ProcessManager;
 use crate::settings::{detect_suggested_workspaces, load_settings, save_settings};
 use std::fs;
@@ -212,6 +215,51 @@ fn clear_process_logs(state: State<'_, AppState>, process_key: String) {
 }
 
 #[tauri::command]
+async fn get_port_status(state: State<'_, AppState>) -> Result<PortStatusReport, String> {
+    let projects = state.projects.lock().unwrap().clone();
+    let snapshots = state.processes.list_snapshots();
+    tauri::async_runtime::spawn_blocking(move || analyze_port_status(&projects, &snapshots))
+        .await
+        .map_err(|e| format!("Failed to scan localhost ports: {e}"))
+}
+
+#[tauri::command]
+async fn kill_port_process(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    pid: u32,
+) -> Result<PortStatusReport, String> {
+    let projects = state.projects.lock().unwrap().clone();
+    let snapshots = state.processes.list_snapshots();
+
+    // If this PID belongs to a running DevHelper managed process, stop it cleanly via ProcessManager
+    let managed_key = {
+        let initial_snapshots = snapshots.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            crate::ports::scan_listening_ports(&initial_snapshots)
+                .into_iter()
+                .find(|lp| lp.pid == pid)
+                .and_then(|lp| lp.managed_process_key)
+        })
+        .await
+        .map_err(|e| format!("Failed to inspect PID {pid}: {e}"))?
+    };
+
+    if let Some(key) = managed_key {
+        state.processes.stop_process(&app, &key)?;
+    } else {
+        tauri::async_runtime::spawn_blocking(move || terminate_external_pid(pid))
+            .await
+            .map_err(|e| format!("Failed to terminate PID {pid}: {e}"))??;
+    }
+
+    let updated_snapshots = state.processes.list_snapshots();
+    tauri::async_runtime::spawn_blocking(move || analyze_port_status(&projects, &updated_snapshots))
+        .await
+        .map_err(|e| format!("Failed to refresh localhost ports: {e}"))
+}
+
+#[tauri::command]
 fn create_project_config(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -401,6 +449,8 @@ pub fn run() {
             list_processes,
             get_process_logs,
             clear_process_logs,
+            get_port_status,
+            kill_port_process,
             create_project_config,
             read_project_config,
             save_project_config,

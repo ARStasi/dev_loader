@@ -1,4 +1,5 @@
 use crate::models::{ActionKind, ActionSource, ProjectAction};
+use crate::ports::extract_ports_from_action;
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::fs;
@@ -28,6 +29,9 @@ pub struct ConfigAction {
     #[serde(default)]
     pub env: HashMap<String, String>,
     pub url: Option<String>,
+    pub port: Option<u16>,
+    #[serde(default)]
+    pub ports: Vec<u16>,
     #[serde(default)]
     pub kind: ActionKind,
     #[serde(default)]
@@ -95,6 +99,20 @@ impl ConfigAction {
             self.windows.as_deref(),
         )?;
 
+        let mut explicit_ports = self.ports;
+        if let Some(p) = self.port {
+            explicit_ports.push(p);
+        }
+
+        let ports = extract_ports_from_action(
+            self.url.as_deref(),
+            &self.env,
+            &resolved,
+            self.description.as_deref(),
+            &self.kind,
+            &explicit_ports,
+        );
+
         Some(ProjectAction {
             id: self.id,
             name: self.name,
@@ -106,6 +124,7 @@ impl ConfigAction {
             cwd: self.cwd,
             env: self.env,
             url: self.url,
+            ports,
             kind: self.kind,
             primary: self.primary,
             source: ActionSource::Config,

@@ -1,5 +1,9 @@
 use crate::config::{load_project_config, resolve_command_for_os};
 use crate::models::{ActionKind, ActionSource, ProjectAction, ProjectInfo};
+use crate::ports::{
+    detect_docker_compose_ports, detect_tauri_dev_url, detect_vite_config_port,
+    extract_ports_from_action, extract_ports_from_command,
+};
 use regex::Regex;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -266,6 +270,35 @@ fn push_action(
     kind: ActionKind,
     primary: bool,
 ) {
+    push_action_with_ports(
+        actions,
+        id,
+        name,
+        description,
+        command,
+        macos,
+        windows,
+        url,
+        Vec::new(),
+        kind,
+        primary,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_action_with_ports(
+    actions: &mut Vec<ProjectAction>,
+    id: impl Into<String>,
+    name: impl Into<String>,
+    description: Option<String>,
+    command: Option<String>,
+    macos: Option<String>,
+    windows: Option<String>,
+    url: Option<String>,
+    explicit_ports: Vec<u16>,
+    kind: ActionKind,
+    primary: bool,
+) {
     let id = id.into();
     if actions.iter().any(|a| a.id == id) {
         return;
@@ -276,6 +309,16 @@ fn push_action(
         return;
     };
 
+    let env = HashMap::new();
+    let ports = extract_ports_from_action(
+        url.as_deref(),
+        &env,
+        &resolved,
+        description.as_deref(),
+        &kind,
+        &explicit_ports,
+    );
+
     actions.push(ProjectAction {
         id,
         name: name.into(),
@@ -285,8 +328,9 @@ fn push_action(
         windows,
         resolved_command: resolved,
         cwd: None,
-        env: HashMap::new(),
+        env,
         url,
+        ports,
         kind,
         primary,
         source: ActionSource::Detected,
@@ -373,6 +417,17 @@ fn detect_node_project(
 
     let mut primary_assigned = false;
 
+    let vite_config_port = if is_vite {
+        detect_vite_config_port(dir)
+    } else {
+        None
+    };
+    let tauri_dev_url = if is_tauri {
+        detect_tauri_dev_url(dir)
+    } else {
+        None
+    };
+
     // Special priority for Tauri desktop apps
     if is_tauri && scripts.contains_key("tauri") {
         let cmd = match pm {
@@ -382,7 +437,8 @@ fn detect_node_project(
             "bun" => "bun run tauri dev".to_string(),
             _ => "npm run tauri dev".to_string(),
         };
-        push_action(
+        let extra_ports = vite_config_port.into_iter().collect();
+        push_action_with_ports(
             actions,
             "tauri-dev",
             "Tauri Desktop Dev",
@@ -390,7 +446,8 @@ fn detect_node_project(
             Some(cmd),
             None,
             None,
-            None,
+            tauri_dev_url.clone(),
+            extra_ports,
             ActionKind::Dev,
             true,
         );
@@ -410,12 +467,16 @@ fn detect_node_project(
 
     for (script_key, label) in dev_candidates {
         if let Some(script_val) = scripts.get(script_key).and_then(|v| v.as_str()) {
-            let guessed_url = if is_electron && script_key.contains("electron") {
+            let script_ports = extract_ports_from_command(script_val);
+            let guessed_url = if !script_ports.is_empty() {
+                Some(format!("http://localhost:{}", script_ports[0]))
+            } else if is_electron && script_key.contains("electron") {
                 None
             } else if is_next && script_key == "dev" {
                 Some("http://localhost:3000".to_string())
-            } else if is_vite && script_key == "dev" && !is_tauri {
-                Some("http://localhost:5173".to_string())
+            } else if is_vite && script_key == "dev" {
+                let port = vite_config_port.unwrap_or(5173);
+                Some(format!("http://localhost:{port}"))
             } else {
                 None
             };
@@ -850,7 +911,8 @@ fn detect_docker_compose(dir: &Path, stacks: &mut Vec<String>, actions: &mut Vec
     if compose_files.iter().any(|f| dir.join(f).exists()) {
         stacks.push("docker".to_string());
         let has_primary = actions.iter().any(|a| a.primary);
-        push_action(
+        let compose_ports = detect_docker_compose_ports(dir);
+        push_action_with_ports(
             actions,
             "docker-compose-up",
             "Docker Compose Up",
@@ -859,6 +921,7 @@ fn detect_docker_compose(dir: &Path, stacks: &mut Vec<String>, actions: &mut Vec
             None,
             None,
             None,
+            compose_ports,
             ActionKind::Dev,
             !has_primary,
         );

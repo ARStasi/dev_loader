@@ -4,6 +4,7 @@ import { openPath, openUrl } from "@tauri-apps/plugin-opener";
 import type {
   AppSettings,
   LogLine,
+  PortStatusReport,
   ProcessStateSnapshot,
   ProjectInfo,
   SkillInstallResult,
@@ -38,6 +39,10 @@ export const api = {
     invoke<LogLine[]>("get_process_logs", { processKey }),
   clearProcessLogs: (processKey: string) =>
     invoke<void>("clear_process_logs", { processKey }),
+
+  getPortStatus: () => invoke<PortStatusReport>("get_port_status"),
+  killPortProcess: (pid: number) =>
+    invoke<PortStatusReport>("kill_port_process", { pid }),
 
   createProjectConfig: (projectPath: string) =>
     invoke<ProjectInfo>("create_project_config", { projectPath }),

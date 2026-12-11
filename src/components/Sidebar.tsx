@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   FolderPlus,
   FolderOpen,
   Layers,
@@ -12,7 +13,12 @@ import {
 } from "lucide-react";
 import { getStackStyle } from "../types";
 
-export type NavFilter = "all" | "running" | "favorites" | "configured";
+export type NavFilter =
+  | "all"
+  | "running"
+  | "conflicts"
+  | "favorites"
+  | "configured";
 
 interface SidebarProps {
   workspaceDirs: string[];
@@ -22,6 +28,7 @@ interface SidebarProps {
   counts: {
     all: number;
     running: number;
+    conflicts: number;
     favorites: number;
     configured: number;
   };
@@ -61,7 +68,7 @@ export function Sidebar({
     label: string;
     icon: React.ReactNode;
     count: number;
-    accent?: boolean;
+    accent?: "emerald" | "amber";
   }[] = [
     {
       id: "all",
@@ -74,7 +81,14 @@ export function Sidebar({
       label: "Running",
       icon: <Play className="w-4 h-4" />,
       count: counts.running,
-      accent: counts.running > 0,
+      accent: counts.running > 0 ? "emerald" : undefined,
+    },
+    {
+      id: "conflicts",
+      label: "Port Conflicts",
+      icon: <AlertTriangle className="w-4 h-4" />,
+      count: counts.conflicts,
+      accent: counts.conflicts > 0 ? "amber" : undefined,
     },
     {
       id: "favorites",
@@ -147,11 +161,13 @@ export function Sidebar({
                   <span className="flex items-center gap-2.5">
                     <span
                       className={
-                        item.accent
+                        item.accent === "emerald"
                           ? "text-emerald-400"
-                          : active
-                            ? "text-indigo-300"
-                            : "text-slate-400"
+                          : item.accent === "amber"
+                            ? "text-amber-400"
+                            : active
+                              ? "text-indigo-300"
+                              : "text-slate-400"
                       }
                     >
                       {item.icon}
@@ -160,11 +176,13 @@ export function Sidebar({
                   </span>
                   <span
                     className={`text-[11px] px-1.5 py-0.5 rounded-full font-medium tabular-nums ${
-                      item.accent
+                      item.accent === "emerald"
                         ? "bg-emerald-500/20 text-emerald-300"
-                        : active
-                          ? "bg-indigo-500/25 text-indigo-200"
-                          : "text-slate-500"
+                        : item.accent === "amber"
+                          ? "bg-amber-500/20 text-amber-300"
+                          : active
+                            ? "bg-indigo-500/25 text-indigo-200"
+                            : "text-slate-500"
                     }`}
                   >
                     {item.count}

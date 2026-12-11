@@ -1,4 +1,5 @@
 use crate::models::{LogLine, ProcessLogEvent, ProcessStateSnapshot, ProcessStatus, ProjectAction};
+use crate::ports::detect_port_conflict_in_log;
 use regex::Regex;
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader};
@@ -149,6 +150,7 @@ impl ProcessManager {
             started_at,
             ended_at: None,
             detected_urls: initial_urls,
+            port_conflict: None,
         };
 
         let start_line = LogLine {
@@ -185,6 +187,7 @@ impl ProcessManager {
                 key: key.clone(),
                 line: start_line,
                 detected_url: None,
+                port_conflict: None,
             },
         );
 
@@ -303,6 +306,7 @@ impl ProcessManager {
                     key: key_clone.clone(),
                     line: end_line,
                     detected_url: None,
+                    port_conflict: None,
                 },
             );
             let _ = app_clone.emit("process-status", &updated_snapshot);
@@ -405,16 +409,17 @@ impl ProcessManager {
                     break;
                 };
 
+                let clean = strip_ansi_simple(&text);
                 let found_url = url_regex.as_ref().and_then(|re| {
-                    let clean = strip_ansi_simple(&text);
                     re.find(&clean).map(|m| {
                         m.as_str()
                             .replace("0.0.0.0", "localhost")
                             .replace("[::1]", "localhost")
                     })
                 });
+                let found_conflict = detect_port_conflict_in_log(&clean);
 
-                let (log_line, new_url_discovered) = {
+                let (log_line, new_url_discovered, new_conflict, updated_snapshot_for_conflict) = {
                     let mut guard = manager.inner.lock().unwrap();
                     let Some(proc) = guard.get_mut(&key) else {
                         break;
@@ -444,7 +449,23 @@ impl ProcessManager {
                         None
                     };
 
-                    (line, added_url)
+                    let (added_conflict, snap_update) = if let Some(conflict) = found_conflict {
+                        // Prefer a conflict that includes a parsed port over an earlier port-less one
+                        let should_update = match &proc.snapshot.port_conflict {
+                            None => true,
+                            Some(prev) => prev.port.is_none() && conflict.port.is_some(),
+                        };
+                        if should_update {
+                            proc.snapshot.port_conflict = Some(conflict.clone());
+                            (Some(conflict), Some(proc.snapshot.clone()))
+                        } else {
+                            (None, None)
+                        }
+                    } else {
+                        (None, None)
+                    };
+
+                    (line, added_url, added_conflict, snap_update)
                 };
 
                 let _ = app.emit(
@@ -453,8 +474,12 @@ impl ProcessManager {
                         key: key.clone(),
                         line: log_line,
                         detected_url: new_url_discovered,
+                        port_conflict: new_conflict,
                     },
                 );
+                if let Some(snap) = updated_snapshot_for_conflict {
+                    let _ = app.emit("process-status", &snap);
+                }
             }
         });
     }
